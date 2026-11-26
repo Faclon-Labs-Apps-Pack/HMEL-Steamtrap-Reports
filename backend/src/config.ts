@@ -117,12 +117,26 @@ export function envKey(name: string): string {
  * (the legacy DAILY_REPORT_RECIPIENTS_<UNIT> name is still accepted). A unit without either
  * falls back to the shared DAILY_REPORT_RECIPIENTS.
  */
+const warnedDefaultRecipientUnits = new Set<string>();
+
 export function getDailyRecipientsForUnit(unitName: string): string[] {
   const key = envKey(unitName);
   const own = parseRecipients(`${key}_DAILY_RECIPIENTS`);
   if (own.length > 0) return own;
   const legacy = parseRecipients(`DAILY_REPORT_RECIPIENTS_${key}`);
   if (legacy.length > 0) return legacy;
+  // No unit-specific list — falling back to the shared default. This is the exact symptom of an
+  // IOsense department rename (the live tag no longer maps to its <KEY>_DAILY_RECIPIENTS), which
+  // silently misroutes a unit's report to the default inbox. Surface it once per key so it can be
+  // caught and the .env key renamed to match. (See also report-overrides.txt for schedule keys.)
+  if (!warnedDefaultRecipientUnits.has(key)) {
+    warnedDefaultRecipientUnits.add(key);
+    console.warn(
+      `[recipients] Daily unit "${unitName}" (env key ${key}) has no ${key}_DAILY_RECIPIENTS — ` +
+        `using shared DAILY_REPORT_RECIPIENTS. If the IOsense department was renamed, add/rename ` +
+        `${key}_DAILY_RECIPIENTS (and any ${key}_DAILY_TIME/${key}_DAILY_CYCLE override) to match.`,
+    );
+  }
   return parseRecipients('DAILY_REPORT_RECIPIENTS');
 }
 
