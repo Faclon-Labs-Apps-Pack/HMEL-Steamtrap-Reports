@@ -2,14 +2,18 @@ import ExcelJS from 'exceljs';
 const { Workbook } = ExcelJS;
 type Workbook = InstanceType<typeof Workbook>;
 import { findDevicesByType, getLastDataPoints } from '../services/iosenseApi';
-import { getCorrectiveActions, type CorrectiveActionRecord } from '../services/correctiveActionApi';
+import { getCorrectiveActions } from '../services/correctiveActionApi';
 import { getTimeSeriesStatsByDevice, type DeviceTimeSeriesStats } from '../services/deviceTimeSeriesStats';
 import { aggregateStatsFromStore, ensureDaysIngested } from '../services/dailyStatsStore';
 import { isStatsCacheEnabled } from '../config';
-import { getSteamConsumptionTotal } from '../services/steamConsumptionApi';
+import { getSteamConsumptionTotal, getSteamLossByDevice, getSteamSavingByDevice } from '../services/steamConsumptionApi';
+import { getDevicePropertiesByDevice } from '../services/devicePropertiesApi';
+import { getFeedbackDatesByDevice } from '../services/feedbackApi';
 import { extractDepartmentFromTags } from '../lib/departmentTag';
 import { derivePlantCategory, normalizeUnit, CATEGORY_UNIT_ROSTER, UNASSIGNED } from '../lib/plantCategory';
-import { classifyStatus, isFloodingStatus } from '../lib/statusClassification';
+import { classifyStatus, isFloodingStatus, LEAK_STATUSES } from '../lib/statusClassification';
+import { buildDailyAnalysisRows } from '../lib/buildDailyReportRows';
+import { computeStatusAgeingByDevice, AGEING_LOOKBACK_DAYS } from '../services/statusAgeing';
 import {
   getLastWeekRange,
   getMonthToDateRange,
@@ -27,9 +31,10 @@ import {
   type WeeklyKpiWindow,
   type WeeklyPerfWindows,
   type WeeklyUnitStatusRow,
-  type WeeklyUnitCARow,
+  type WeeklyUnitLeakRow,
 } from './buildWeeklyStatusSheet';
-import { applyWeeklyPrintLayout } from './printLayout';
+import { buildDailyAnalysisSheet } from './buildDailyAnalysisSheet';
+import { applyWeeklyPrintLayout, applyPrintLayout, formatReportDate } from './printLayout';
 import type { Device, LastDataPoint } from '../types/device';
 
 const STEAM_TRAP_DEVICE_TYPE = 'steam trap';
@@ -66,12 +71,6 @@ function groupedStatusCounts(devices: Device[], statusByDevID: Map<string, numbe
     if (group) counts[group.label] += 1;
   }
   return counts;
-}
-
-/** Corrective-action records for a device set, counted within a window by `dateAndTime`. */
-function countCA(devices: Device[], records: CorrectiveActionRecord[], startMs: number, endMs: number): number {
-  const devIDs = new Set(devices.map((d) => d.devID));
-  return records.filter((r) => devIDs.has(r.devId) && withinWindow(r.dateAndTime, startMs, endMs)).length;
 }
 
 function withinWindow(iso: string, startMs: number, endMs: number): boolean {
@@ -179,6 +178,47 @@ export async function generateManagementReportWorkbooks(
       getSteamConsumptionTotal(devs, STEAM_SAVING_SENSOR, toEpochMs(win.start), toEpochMs(win.end)),
     ]);
 
+  // Status ageing = the trap's ACTUAL time in the status it held at the END of the reported week
+  // (Sunday) — the real duration, NOT capped at the week (client request 2026-11-26: show the
+  // actual ageing, e.g. "12d 4h", not ">6d"). Looks back up to AGEING_LOOKBACK_DAYS before the week
+  // end to find the true last transition. Drives the Leaking Traps table + Analysis "Status Ageing".
+  // Status ageing for the Analysis "Status Ageing" column = ACTUAL live duration (as of now, 30-day
+  // lookback), same as the daily report — the client wants the real duration, not a week-capped
+  // ">7d" (2026-11-27). The leak summary counts use the week's leak SHARE, not this ageing.
+  report(`Computing status ageing (live, actual duration) for ${devices.length} devices…`);
+  const nowStatusByDevID = new Map(lastDPs.map((dp) => [dp.devID, classifyStatus(dp.value)]));
+  const ageEndMs = generatedAt.getTime();
+  const ageingByDevID = await computeStatusAgeingByDevice(
+    devices,
+    ageEndMs - AGEING_LOOKBACK_DAYS * 24 * 60 * 60 * 1000,
+    ageEndMs,
+    nowStatusByDevID,
+  );
+
+  // Per-device inputs for the weekly Analysis sheet — same columns as the Daily Analysis sheet but
+  // windowed to the week (durationHoursWeek). Fetched only for devices in the categories being
+  // generated. Status durations come from wtdStats (the week's S1 share per status).
+  const analysisDevices = devices.filter((d) => categoryNames.includes(derivePlantCategory(unitOf(d))));
+  const wtdStartMs = toEpochMs(wtdRange.start);
+  const durationHoursWeek = (endMs - wtdStartMs) / 3_600_000;
+  report(`Loading device properties for ${analysisDevices.length} devices…`);
+  const propertiesByDevID = await getDevicePropertiesByDevice(analysisDevices);
+  report('Loading steam loss/saving (week) per device…');
+  const steamLossByDevID = await getSteamLossByDevice(analysisDevices, wtdStartMs, endMs);
+  const steamSavingByDevID = await getSteamSavingByDevice(analysisDevices, wtdStartMs, endMs);
+  report('Loading feedback…');
+  const feedbackDatesByDevID = await getFeedbackDatesByDevice(analysisDevices);
+  const feedbackCountByDevID = new Map([...feedbackDatesByDevID].map(([id, ds]) => [id, ds.length]));
+  const caCountByDevID = new Map<string, number>();
+  for (const r of ytdRecords) {
+    if (withinWindow(r.dateAndTime, wtdStartMs, endMs)) caCountByDevID.set(r.devId, (caCountByDevID.get(r.devId) ?? 0) + 1);
+  }
+
+  // IST period line for the Analysis sheet (process TZ is IST via setTimezone).
+  const fmtPeriod = (d: Date) =>
+    d.toLocaleString('en-GB', { day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+  const analysisPeriodLabel = `Report data period: ${fmtPeriod(range.start)} to ${fmtPeriod(range.end)} (IST)`;
+
   const reports: WeeklyCategoryReport[] = [];
   for (const categoryName of categoryNames) {
     const catDevices = devices.filter((d) => derivePlantCategory(unitOf(d)) === categoryName);
@@ -209,12 +249,27 @@ export async function generateManagementReportWorkbooks(
       total: unitDevices.filter((d) => !isFloodingStatus(classifyStatus(statusByDevID.get(d.devID)))).length,
     }));
 
-    const caRows: WeeklyUnitCARow[] = unitRows.map(({ displayName, devices: unitDevices }) => ({
-      unitName: displayName,
-      wtd: countCA(unitDevices, ytdRecords, toEpochMs(wtdRange.start), endMs),
-      mtd: countCA(unitDevices, ytdRecords, toEpochMs(mtdRange.start), endMs),
-      ytd: countCA(unitDevices, ytdRecords, toEpochMs(ytdRange.start), endMs),
-    }));
+    // Leaking trap summary (per unit, client spec 2026-11-27) — both measured over the reported
+    // Mon–Sun week from each trap's LEAK time in the week (leak share × week length), so a trap that
+    // leaked most of the week still counts even if it flipped out of Leak right at the Sunday cutoff:
+    //  - ageingOver3 ("Status Ageing more than 3 days"): traps whose total leak time in the week > 3d.
+    //  - inLeak ("Traps in leak for Current week"): traps in leak at ANY time during the week.
+    const leakDaysInWeek = (devID: string): number => {
+      const st = wtdStats.get(devID);
+      if (!st) return 0;
+      const leakPct = LEAK_STATUSES.reduce((s, col) => s + (st.statusPercentages[col] ?? 0), 0);
+      return (leakPct / 100) * (durationHoursWeek / 24);
+    };
+    const leakRows: WeeklyUnitLeakRow[] = unitRows.map(({ displayName, devices: unitDevices }) => {
+      let ageingOver3 = 0;
+      let inLeak = 0;
+      for (const d of unitDevices) {
+        const leakDays = leakDaysInWeek(d.devID);
+        if (leakDays > 3) ageingOver3 += 1;
+        if (leakDays > 0) inLeak += 1;
+      }
+      return { unitName: displayName, ageingOver3, inLeak };
+    });
 
     const workbook = new Workbook();
     workbook.creator = 'HMEL Steamtrap Reports';
@@ -229,12 +284,39 @@ export async function generateManagementReportWorkbooks(
       generatedAt,
       perf,
       statusRows,
-      caRows,
+      leakRows,
       logoImageId,
     );
     // Print setup (printing only): A2 portrait, the ENTIRE report scaled onto one single page (all
     // columns on one page across, all rows on one page down), with no print header/footer/page number.
     applyWeeklyPrintLayout(statusSheet);
+
+    // Analysis sheet — the Daily Analysis layout, windowed to the week (durations are the week's S1
+    // share × the week length; Status Ageing is the live as-of-now value). All of the category's
+    // devices, sorted A→Z by live status (same as the daily sheet).
+    const analysisRows = buildDailyAnalysisRows(
+      catDevices,
+      lastDPs,
+      wtdStats,
+      caCountByDevID,
+      feedbackCountByDevID,
+      propertiesByDevID,
+      steamLossByDevID,
+      steamSavingByDevID,
+      durationHoursWeek,
+      ageingByDevID,
+    );
+    const analysisSheet = workbook.addWorksheet('Analysis');
+    buildDailyAnalysisSheet(analysisSheet, analysisRows, {
+      includePerStatusChanges: true,
+      periodLabel: analysisPeriodLabel,
+      sortByStatus: true,
+    });
+    applyPrintLayout(analysisSheet, {
+      reportDate: formatReportDate(generatedAt),
+      title: weeklyReportName(categoryName, generatedAt),
+      repeatHeaderRow: 2,
+    });
 
     reports.push({
       categoryName,

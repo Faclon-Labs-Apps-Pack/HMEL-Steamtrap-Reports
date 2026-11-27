@@ -4,6 +4,7 @@ import { classifyStatus, STATUS_COLUMNS, type StatusColumn } from './statusClass
 import type { Device, LastDataPoint } from '../types/device';
 import type { DeviceTimeSeriesStats } from '../services/deviceTimeSeriesStats';
 import type { SteamTrapProperties } from '../services/devicePropertiesApi';
+import { formatAgeing, formatLastStatusChange, type StatusAgeing } from '../services/statusAgeing';
 
 function emptyPercentages(): Record<StatusColumn, number> {
   return Object.fromEntries(STATUS_COLUMNS.map((col) => [col, 0])) as Record<StatusColumn, number>;
@@ -20,6 +21,8 @@ export interface DailyAnalysisRow {
   steamType: string;
   currentStatus: LastDataPoint['value'] | undefined;
   durationHours: number;
+  /** How long the trap has been in its current live status, e.g. "5d 3h" / ">30d 0h" / "N/A". */
+  statusAgeing: string;
   statusPercentages: Record<StatusColumn, number>;
   statusChangeCount: number;
   /** Per-(grouped)-status count of how many times the device changed INTO that status over the window — only the on-demand Analysis report renders these; undefined on the cached/scheduled path. */
@@ -49,6 +52,10 @@ export interface DailyLiveStatusRow {
   liveInletTemperature: string;
   liveOutletTemperature: string;
   status: StatusColumn;
+  /** How long the trap has been in its current live status, e.g. "5d 3h" / ">30d 0h" / "N/A". */
+  statusAgeing: string;
+  /** Timestamp the current status began, e.g. "26-Nov-26 16:00" ("≤ …" when older than lookback). */
+  lastStatusChange: string;
   [key: string]: unknown;
 }
 
@@ -72,6 +79,7 @@ export function buildDailyAnalysisRows(
   steamLossByDevID: Map<string, number>,
   steamSavingByDevID: Map<string, number>,
   durationHours: number,
+  ageingByDevID: Map<string, StatusAgeing>,
 ): DailyAnalysisRow[] {
   const statusByDevID = new Map(lastDPs.map((dp) => [dp.devID, dp.value]));
 
@@ -99,6 +107,7 @@ export function buildDailyAnalysisRows(
       steamType: steamTypeFor(properties),
       currentStatus: statusByDevID.get(device.devID),
       durationHours,
+      statusAgeing: formatAgeing(ageingByDevID.get(device.devID)),
       statusPercentages,
       statusChangeCount: stats?.statusChangeCount ?? 0,
       changesIntoStatus: stats?.changesIntoStatus,
@@ -117,6 +126,7 @@ export function buildDailyLiveStatusRows(
   lastDPs: LastDataPoint[],
   liveTemperatures: { pt1ByDevID: Map<string, number | string>; pt2ByDevID: Map<string, number | string> },
   propertiesByDevID: Map<string, SteamTrapProperties>,
+  ageingByDevID: Map<string, StatusAgeing>,
 ): DailyLiveStatusRow[] {
   const statusByDevID = new Map(lastDPs.map((dp) => [dp.devID, dp.value]));
 
@@ -142,6 +152,8 @@ export function buildDailyLiveStatusRows(
       liveInletTemperature: formatTemp(pt1),
       liveOutletTemperature: formatTemp(pt2),
       status: classifyStatus(statusByDevID.get(device.devID)),
+      statusAgeing: formatAgeing(ageingByDevID.get(device.devID)),
+      lastStatusChange: formatLastStatusChange(ageingByDevID.get(device.devID)),
     };
   });
 }

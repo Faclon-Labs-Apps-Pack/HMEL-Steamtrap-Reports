@@ -17,6 +17,17 @@ export const STATUS_CODE_MAP: Record<number, string> = {
   9: 'Heavy Leak', // displayed/grouped as "Leak"
 };
 
+/** Inverse of STATUS_CODE_MAP — the first S1 code that yields each status label. Lets a status
+ *  label be turned back into a representative numeric reading (e.g. to synthesize an "as of <time>"
+ *  data point for the weekly report, where current status is taken at the end of the week). */
+export const STATUS_LABEL_TO_CODE: Record<string, number> = (() => {
+  const m: Record<string, number> = {};
+  for (const [code, label] of Object.entries(STATUS_CODE_MAP)) {
+    if (!(label in m)) m[label] = Number(code);
+  }
+  return m;
+})();
+
 /** Column order for the Unit vs Trap Status matrix: healthy first, then escalating fault severity, then unclassifiable/absent. */
 export const STATUS_COLUMNS = [
   'Normal',
@@ -42,6 +53,14 @@ export const FLOODING_STATUSES: StatusColumn[] = ['Mild Flooding', 'Heavy Floodi
 /** True if a status is a (dropped) flooding state. */
 export function isFloodingStatus(status: StatusColumn): boolean {
   return FLOODING_STATUSES.includes(status);
+}
+
+/** Leak states — Mild + Heavy fold into one "Leak" everywhere a report is shown to the client. */
+export const LEAK_STATUSES: StatusColumn[] = ['Mild Leak', 'Heavy Leak'];
+
+/** True if a status is a leak (mild or heavy). */
+export function isLeakStatus(status: StatusColumn): boolean {
+  return LEAK_STATUSES.includes(status);
 }
 
 /**

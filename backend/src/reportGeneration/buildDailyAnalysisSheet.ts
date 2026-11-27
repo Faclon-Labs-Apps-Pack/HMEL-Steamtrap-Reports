@@ -24,6 +24,20 @@ function displayStatus(status: StatusColumn): string {
   return status;
 }
 
+/** Row sort order for the status sort (client request 2026-11-26): Leak first, then Valve Closed,
+ *  Choking, No Status, Offline, Normal. Anything else (e.g. Flooding) sorts last. */
+const STATUS_SORT_RANK: Record<string, number> = {
+  Leak: 0,
+  'Valve Closed': 1,
+  Choking: 2,
+  'No Status': 3,
+  Offline: 4,
+  Normal: 5,
+};
+function statusRank(status: StatusColumn): number {
+  return STATUS_SORT_RANK[displayStatus(status)] ?? 99;
+}
+
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
 /** Converts a share of the analysis window (a percentage) into hh:mm:ss of actual duration, per explicit client request — e.g. 50% of a 24h window -> "12:00:00". */
@@ -60,7 +74,7 @@ function buildHeaders(includePerStatusChanges: boolean): string[] {
     ...(includePerStatusChanges ? CHANGE_STATUS_GROUPS.map((g) => `Change in ${g.label} status`) : []),
     // With the per-status breakdown present, the running total reads as "Change in All Status".
     includePerStatusChanges ? 'Change in All Status' : 'Change in Status',
-    'Number of Corrective Actions',
+    'Status Ageing',
     'Number of Feedbacks',
     'Leak Rate (Kg/hr)',
     'Cost of Steam (INR/MT)',
@@ -85,7 +99,7 @@ function toNumber(value: string): number | string {
 export function buildDailyAnalysisSheet(
   sheet: Worksheet,
   rows: DailyAnalysisRow[],
-  opts: { includePerStatusChanges?: boolean; periodLabel?: string } = {},
+  opts: { includePerStatusChanges?: boolean; periodLabel?: string; sortByStatus?: boolean } = {},
 ): void {
   const includePerStatusChanges = opts.includePerStatusChanges ?? false;
   const headers = buildHeaders(includePerStatusChanges);
@@ -93,7 +107,20 @@ export function buildDailyAnalysisSheet(
   // With a period label (on-demand range reports), row 1 states the data window and the header
   // moves to row 2 — so every reader sees exactly which dates the numbers cover.
   const headerRowIdx = opts.periodLabel ? 2 : 1;
-  const rowValues = rows.map((row) => {
+  // Re-order the whole sheet by Live (current) Status in the client's ranking (Leak, Valve Closed,
+  // Choking, No Status, Offline, Normal — see STATUS_SORT_RANK), then Tag No within a status (client
+  // request 2026-11-26 — daily + weekly Analysis; the on-demand range report keeps its unit
+  // grouping), and renumber Sr No to match the displayed order.
+  const sorted = opts.sortByStatus
+    ? [...rows]
+        .sort((a, b) => {
+          const ra = statusRank(classifyStatus(a.currentStatus));
+          const rb = statusRank(classifyStatus(b.currentStatus));
+          return ra - rb || a.devName.localeCompare(b.devName);
+        })
+        .map((row, i) => ({ ...row, srNo: i + 1 }))
+    : rows;
+  const rowValues = sorted.map((row) => {
     const status = classifyStatus(row.currentStatus);
     return [
       row.srNo,
@@ -115,7 +142,7 @@ export function buildDailyAnalysisSheet(
         ? CHANGE_STATUS_GROUPS.map((g) => row.changesIntoStatus?.[g.label] ?? 0)
         : []),
       row.statusChangeCount,
-      row.correctiveActionCount,
+      row.statusAgeing,
       row.feedbackCount,
       toNumber(row.leakRate),
       toNumber(row.costOfSteam),
@@ -133,6 +160,17 @@ export function buildDailyAnalysisSheet(
     maxByCol: { [LOCATION_COL]: 40 },
     dataDriven: true,
   });
+  // Tag No and Device ID are unbroken IDs in a bold font — give them enough width to read in full
+  // (the data-driven fit is too tight for 12-char IDs in bold, so they truncate).
+  const widen = (name: string, min: number) => {
+    const i = headers.indexOf(name);
+    if (i >= 0) {
+      const col = sheet.getColumn(i + 1);
+      col.width = Math.max(col.width ?? 0, min);
+    }
+  };
+  widen('Tag No', 20);
+  widen('Device ID', 20);
   // Keep the header (and the period line, when present) visible while scrolling, per client request.
   sheet.views = [{ state: 'frozen', ySplit: headerRowIdx }];
 
@@ -157,7 +195,7 @@ export function buildDailyAnalysisSheet(
     cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
   });
 
-  rows.forEach((row, i) => {
+  sorted.forEach((row, i) => {
     const status = classifyStatus(row.currentStatus);
     const excelRow = sheet.getRow(i + headerRowIdx + 1);
     excelRow.values = rowValues[i];
@@ -165,7 +203,7 @@ export function buildDailyAnalysisSheet(
     // column; row height auto-fits to the wrapped content when the file is opened.
     excelRow.eachCell((cell) => {
       cell.border = ALL_BORDERS;
-      cell.alignment = { vertical: 'top', wrapText: true };
+      cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
       if (status !== 'Normal') cell.font = RED_FONT;
     });
   });

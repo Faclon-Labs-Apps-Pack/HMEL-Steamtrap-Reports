@@ -18,12 +18,12 @@ async function main() {
   const emptyCounts = Object.fromEntries(WEEKLY_STATUS_GROUPS.map((g) => [g.label, 0]));
   const units = Array.from({ length: 18 }, (_, i) => `UNIT-${String(i + 1).padStart(2, '0')}`);
   const statusRows = units.map((u) => ({ unitName: u, counts: { ...emptyCounts }, total: 0 }));
-  const caRows = units.map((u) => ({ unitName: u, wtd: 0, mtd: 0, ytd: 0 }));
+  const leakRows = units.map((u) => ({ unitName: u, ageingOver3: 0, inLeak: 0 }));
 
   const range = { start: new Date('2026-08-25T00:00:00+05:30'), end: new Date('2026-08-31T23:59:59+05:30') };
   const generatedAt = new Date('2026-08-31T12:00:00+05:30');
 
-  buildWeeklyStatusSheet(sheet, 'Refinery', range, generatedAt, perf, statusRows, caRows, logoImageId);
+  buildWeeklyStatusSheet(sheet, 'Refinery', range, generatedAt, perf, statusRows, leakRows, logoImageId);
   applyWeeklyPrintLayout(sheet);
 
   const filePath = await saveWorkbook(workbook, OUTPUT_DIR, 'DESIGN-CHECK Weekly Report–Refinery (no data).xlsx');

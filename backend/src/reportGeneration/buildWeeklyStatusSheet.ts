@@ -19,7 +19,7 @@ export const WEEKLY_STATUS_GROUPS: { label: string; statuses: StatusColumn[] }[]
   { label: 'Normal', statuses: ['Normal'] },
   { label: 'Leak', statuses: ['Mild Leak', 'Heavy Leak'] },
   { label: 'Choked', statuses: ['Choking'] },
-  { label: 'Isolated', statuses: ['Valve Closed'] },
+  { label: 'Valve Closed', statuses: ['Valve Closed'] },
   { label: 'No status', statuses: ['No Status'] },
   { label: 'Offline', statuses: ['Offline'] },
 ];
@@ -44,12 +44,12 @@ export interface WeeklyUnitStatusRow {
   total: number;
 }
 
-/** Corrective-action counts for one unit across the three windows. */
-export interface WeeklyUnitCARow {
+/** Leaking-trap summary for one unit: traps whose (week) status ageing is more than 3 days (any
+ *  status), and traps in leak during the current week (status at week end). */
+export interface WeeklyUnitLeakRow {
   unitName: string;
-  wtd: number;
-  mtd: number;
-  ytd: number;
+  ageingOver3: number;
+  inLeak: number;
 }
 
 const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -67,7 +67,7 @@ const NUM_COLS = 10; // A..J — data starts at column A (no left gutter)
  * ("Steam Trap Weekly Report-Refinery 26-07-2026.xlsx"): a title block with the HMEL logo,
  * Period/Generation-Time rows, a Performance Indicators table (WTD | MTD | YTD), the Steam
  * Trap Status table with one row per unit in the category (grouped status columns + Total),
- * and a Corrective Action table with one row per unit (WTD | MTD | YTD + Total).
+ * and a Leaking Traps table with one row per unit (In Leak | Leak > 3 days | Leak > 7 days + Total).
  */
 export function buildWeeklyStatusSheet(
   sheet: Worksheet,
@@ -76,7 +76,7 @@ export function buildWeeklyStatusSheet(
   generatedAt: Date,
   perf: WeeklyPerfWindows,
   statusRows: WeeklyUnitStatusRow[],
-  caRows: WeeklyUnitCARow[],
+  leakRows: WeeklyUnitLeakRow[],
   logoImageId: number,
 ): void {
   // Data starts at column A (no left gutter): A = Sr.No/labels; B = Unit Name; C..I = 7 status
@@ -216,42 +216,45 @@ export function buildWeeklyStatusSheet(
   gtCell.alignment = CENTER;
   box(statusTitleRow, statusTotalRow);
 
-  // --- Corrective Action table (per unit, WTD | MTD | YTD).
+  // --- Leaking trap summary (per unit). Replaces the former Corrective Action table (client table
+  // 2026-11-26): "Status Ageing more than 3 days" (traps whose week ageing exceeds 3 days, any
+  // status) and "Traps in leak for Current week" (traps in leak at week end).
   row = statusTotalRow + 2;
-  const caHeaderRow = row;
-  sheet.mergeCells(caHeaderRow, 1, caHeaderRow + 1, 1);
-  header(caHeaderRow, 1, 1, 'Sr. No.');
-  sheet.mergeCells(caHeaderRow, 2, caHeaderRow + 1, 2);
-  header(caHeaderRow, 2, 2, 'Unit Name');
-  header(caHeaderRow, 3, NUM_COLS, 'Corrective Action');
-  const caSubRow = caHeaderRow + 1;
-  header(caSubRow, 3, 5, 'WTD');
-  header(caSubRow, 6, 8, 'MTD');
-  header(caSubRow, 9, 10, 'YTD');
+  const leakTitleRow = row;
+  header(leakTitleRow, 1, NUM_COLS, 'Leaking trap summary');
+  row += 1;
+  const leakHeaderRow = row;
+  header(leakHeaderRow, 1, 1, 'Sr. No.');
+  header(leakHeaderRow, 2, 2, 'Unit Name');
+  header(leakHeaderRow, 3, 6, 'Status Ageing more than 3 days');
+  header(leakHeaderRow, 7, NUM_COLS, 'Traps in leak for Current week');
 
-  row = caSubRow + 1;
-  let caWtdTotal = 0;
-  let caMtdTotal = 0;
-  let caYtdTotal = 0;
-  caRows.forEach((u, i) => {
+  row = leakHeaderRow + 1;
+  let ageingOver3Total = 0;
+  let inLeakTotal = 0;
+  leakRows.forEach((u, i) => {
     dataCell(row, 1, 1, i + 1);
     sheet.getCell(row, 2).value = u.unitName;
     sheet.getCell(row, 2).alignment = CENTER;
-    dataCell(row, 3, 5, u.wtd);
-    dataCell(row, 6, 8, u.mtd);
-    dataCell(row, 9, 10, u.ytd);
-    caWtdTotal += u.wtd;
-    caMtdTotal += u.mtd;
-    caYtdTotal += u.ytd;
+    dataCell(row, 3, 6, u.ageingOver3);
+    dataCell(row, 7, NUM_COLS, u.inLeak);
+    ageingOver3Total += u.ageingOver3;
+    inLeakTotal += u.inLeak;
     row += 1;
   });
-  const caTotalRow = row;
-  header(caTotalRow, 1, 2, 'Total');
-  dataCell(caTotalRow, 3, 5, caWtdTotal, true);
-  dataCell(caTotalRow, 6, 8, caMtdTotal, true);
-  dataCell(caTotalRow, 9, 10, caYtdTotal, true);
-  sheet.getCell(caTotalRow, 3).fill = BLUE_HEADER_FILL;
-  sheet.getCell(caTotalRow, 6).fill = BLUE_HEADER_FILL;
-  sheet.getCell(caTotalRow, 9).fill = BLUE_HEADER_FILL;
-  box(caHeaderRow, caTotalRow);
+  const leakTotalRow = row;
+  header(leakTotalRow, 1, 2, 'Total');
+  dataCell(leakTotalRow, 3, 6, ageingOver3Total, true);
+  dataCell(leakTotalRow, 7, NUM_COLS, inLeakTotal, true);
+  sheet.getCell(leakTotalRow, 3).fill = BLUE_HEADER_FILL;
+  sheet.getCell(leakTotalRow, 7).fill = BLUE_HEADER_FILL;
+  box(leakTitleRow, leakTotalRow);
+
+  // Center-align every populated cell (client request 2026-11-26), keeping existing vertical/wrap.
+  sheet.eachRow((excelRow) => {
+    excelRow.eachCell((cell) => {
+      const a = cell.alignment ?? {};
+      cell.alignment = { ...a, horizontal: 'center', vertical: a.vertical ?? 'middle', wrapText: a.wrapText ?? true };
+    });
+  });
 }

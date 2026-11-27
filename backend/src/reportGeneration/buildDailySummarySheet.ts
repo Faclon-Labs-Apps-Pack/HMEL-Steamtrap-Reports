@@ -38,7 +38,7 @@ export interface SummaryPeriodWindows {
  */
 const SUMMARY_STATUS_GROUPS: { label: string; statuses: StatusColumn[] }[] = [
   { label: 'Normal', statuses: ['Normal'] },
-  { label: 'Leak', statuses: ['Mild Leak', 'Heavy Leak'] },
+  { label: 'Leak (Live)', statuses: ['Mild Leak', 'Heavy Leak'] },
   { label: 'Choked', statuses: ['Choking'] },
   { label: 'Isolated', statuses: ['Valve Closed'] },
   { label: 'No Status', statuses: ['No Status'] },
@@ -69,15 +69,22 @@ export function buildDailySummarySheet(
   lastDPs: LastDataPoint[],
   range: DateRange,
   generatedAt: Date,
-  correctiveActionTotal: number,
-  feedbackTotal: number,
-  statusChangeTotal: number,
   steamLossMT: number,
   steamSavingMT: number,
   periods: SummaryPeriodWindows,
   logoImageId: number,
+  /** Count of traps whose current (live) status is Leak and that have been leaking > 3 / > 7 days. */
+  leakOver3Days: number,
+  leakOver7Days: number,
 ): void {
   sheet.columns = [{ width: 26 }, { width: 18 }, { width: 12 }, { width: 16 }, { width: 16 }];
+  // The Leak > 3 / > 7 day sub-rows are a collapsed outline group — the +/- toggle shows/hides them.
+  // outlineLevelRow MUST match the deepest row outline level (1) or Excel flags the file as corrupt.
+  // NB: we deliberately do NOT set `outlineProperties` (summaryBelow): exceljs renders <outlinePr>
+  // AFTER <pageSetUpPr> inside <sheetPr>, but the OOXML schema requires it BEFORE — with both present
+  // (this sheet has a print fitToPage), Excel rejects sheet1 and discards it. Omitting outlinePr
+  // keeps the default (toggle below the group), which is valid and still collapses on open.
+  sheet.properties.outlineLevelRow = 1;
 
   const statusByDevID = new Map(lastDPs.map((dp) => [dp.devID, dp.value]));
   const statusCounts = Object.fromEntries(
@@ -181,6 +188,28 @@ export function buildDailySummarySheet(
     pctCell.numFmt = '0.00%';
     pctCell.alignment = CENTER;
     row += 1;
+
+    // Right under "Leak (Live)": two collapsible breakdown rows counting traps currently leaking
+    // for more than 3 / 7 days. Percentage column is intentionally left blank for these. Grouped
+    // (outlineLevel 1) and hidden so they only show when the reader clicks the + control.
+    if (group.label === 'Leak (Live)') {
+      const leakRows: [string, number][] = [
+        ['Leak > 3 days', leakOver3Days],
+        ['Leak > 7 days', leakOver7Days],
+      ];
+      for (const [label, count] of leakRows) {
+        sheet.getCell(row, 1).value = label;
+        sheet.mergeCells(row, 2, row, 3);
+        const c = sheet.getCell(row, 2);
+        c.value = count;
+        c.alignment = CENTER;
+        sheet.mergeCells(row, 4, row, 5); // percentage intentionally blank for these rows
+        const excelRow = sheet.getRow(row);
+        excelRow.outlineLevel = 1;
+        excelRow.hidden = true;
+        row += 1;
+      }
+    }
   }
   const statusTotalRow = row;
   sheet.getCell(statusTotalRow, 1).value = 'Total';
@@ -272,35 +301,15 @@ export function buildDailySummarySheet(
   for (let r = perfHeaderRow; r <= row; r++) {
     for (let c = 1; c <= 5; c++) sheet.getCell(r, c).border = ALL_BORDERS;
   }
-  row += 1;
 
-  // --- Maintenance Log table. DTD populated; WTD/MTD/YTD stay blank per the mock.
-  row += 1;
-  const maintHeaderRow = row;
-  ['Maintenance Log', 'DTD', 'WTD', 'MTD', 'YTD'].forEach((label, i) => {
-    const cell = sheet.getCell(maintHeaderRow, 1 + i);
-    cell.value = label;
-    cell.font = HEADER_FONT;
-    cell.fill = BLUE_HEADER_FILL;
-    if (i > 0) cell.alignment = CENTER;
-  });
-  row += 1;
+  // Maintenance Log table removed entirely per client request (2026-11-26).
 
-  const maintRows: [string, [number, number, number, number]][] = [
-    ['Status changes', [statusChangeTotal, periods.wtd.statusChanges, periods.mtd.statusChanges, periods.ytd.statusChanges]],
-    ['Corrective Actions', [correctiveActionTotal, periods.wtd.correctiveActions, periods.mtd.correctiveActions, periods.ytd.correctiveActions]],
-    ['Number of feedback', [feedbackTotal, periods.wtd.feedback, periods.mtd.feedback, periods.ytd.feedback]],
-  ];
-  for (const [label, values] of maintRows) {
-    sheet.getCell(row, 1).value = label;
-    values.forEach((v, i) => {
-      const cell = sheet.getCell(row, 2 + i);
-      cell.value = v;
-      cell.alignment = CENTER;
+  // Center-align every populated cell (client request 2026-11-26) — labels, metadata values and
+  // table cells alike — keeping each cell's existing vertical alignment and wrap.
+  sheet.eachRow((excelRow) => {
+    excelRow.eachCell((cell) => {
+      const a = cell.alignment ?? {};
+      cell.alignment = { ...a, horizontal: 'center', vertical: a.vertical ?? 'middle', wrapText: a.wrapText ?? true };
     });
-    row += 1;
-  }
-  for (let r = maintHeaderRow; r < row; r++) {
-    for (let c = 1; c <= 5; c++) sheet.getCell(r, c).border = ALL_BORDERS;
-  }
+  });
 }

@@ -16,6 +16,8 @@ const HEADERS = [
   'Live Inlet Temperature (°C)',
   'Live Outlet Temperature (°C)',
   'Status',
+  'Status Ageing',
+  'Last Status Change',
 ];
 
 /**
@@ -52,6 +54,8 @@ export function buildDailyLiveStatusSheet(sheet: Worksheet, rows: DailyLiveStatu
     toNumber(row.liveInletTemperature),
     toNumber(row.liveOutletTemperature),
     row.status,
+    row.statusAgeing,
+    row.lastStatusChange,
   ]);
 
   // Column widths come from the DATA, not the (often long) headings — short numeric columns stay
@@ -63,6 +67,17 @@ export function buildDailyLiveStatusSheet(sheet: Worksheet, rows: DailyLiveStatu
     maxByCol: { [LOCATION_COL]: 40 },
     dataDriven: true,
   });
+  // Tag No and Device ID are unbroken IDs in a bold font — widen so they read in full (the
+  // data-driven fit is too tight for 12-char IDs in bold, so they truncate).
+  const widen = (name: string, min: number) => {
+    const i = HEADERS.indexOf(name);
+    if (i >= 0) {
+      const col = sheet.getColumn(i + 1);
+      col.width = Math.max(col.width ?? 0, min);
+    }
+  };
+  widen('Tag No', 20);
+  widen('Device ID', 20);
   sheet.views = [{ state: 'frozen', ySplit: 1 }];
 
   const headerRow = sheet.getRow(1);
@@ -82,7 +97,7 @@ export function buildDailyLiveStatusSheet(sheet: Worksheet, rows: DailyLiveStatu
     // column; row height auto-fits to the wrapped content when the file is opened.
     excelRow.eachCell((cell) => {
       cell.border = ALL_BORDERS;
-      cell.alignment = { vertical: 'top', wrapText: true };
+      cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
     });
   });
 }

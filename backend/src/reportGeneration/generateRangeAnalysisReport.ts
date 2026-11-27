@@ -7,6 +7,8 @@ import { getTimeSeriesStatsByDevice } from '../services/deviceTimeSeriesStats';
 import { getDevicePropertiesByDevice } from '../services/devicePropertiesApi';
 import { getSteamLossByDevice, getSteamSavingByDevice } from '../services/steamConsumptionApi';
 import { buildDailyAnalysisRows } from '../lib/buildDailyReportRows';
+import { classifyStatus } from '../lib/statusClassification';
+import { computeStatusAgeingByDevice, AGEING_LOOKBACK_DAYS } from '../services/statusAgeing';
 import { toEpochMs, type DateRange } from '../lib/dateRange';
 import { REPORT_TIMEZONE } from '../config';
 import { buildDailyAnalysisSheet } from './buildDailyAnalysisSheet';
@@ -85,6 +87,16 @@ export async function generateRangeAnalysisWorkbooks(
   report('Loading steam saving for the range…');
   const steamSavingByDevID = await getSteamSavingByDevice(devices, startMs, endMs);
 
+  report(`Computing status ageing (last ${AGEING_LOOKBACK_DAYS}d) for ${devices.length} devices…`);
+  const ageCurrentStatusByDevID = new Map(lastDPs.map((dp) => [dp.devID, classifyStatus(dp.value)]));
+  const ageEndMs = generatedAt.getTime();
+  const ageingByDevID = await computeStatusAgeingByDevice(
+    devices,
+    ageEndMs - AGEING_LOOKBACK_DAYS * 24 * 60 * 60 * 1000,
+    ageEndMs,
+    ageCurrentStatusByDevID,
+  );
+
   report('Assembling the workbook…');
   const allRows = buildDailyAnalysisRows(
     devices,
@@ -96,6 +108,7 @@ export async function generateRangeAnalysisWorkbooks(
     steamLossByDevID,
     steamSavingByDevID,
     durationHours,
+    ageingByDevID,
   );
 
   const unitNames = [...new Set(allRows.map((r) => r.department))].sort((a, b) => a.localeCompare(b));

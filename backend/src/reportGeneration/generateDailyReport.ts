@@ -20,6 +20,8 @@ import {
 } from '../lib/dateRange';
 import { extractDepartmentFromTags } from '../lib/departmentTag';
 import { derivePlantCategory, UNASSIGNED } from '../lib/plantCategory';
+import { classifyStatus, isLeakStatus } from '../lib/statusClassification';
+import { computeStatusAgeingByDevice, ageingDays, AGEING_LOOKBACK_DAYS } from '../services/statusAgeing';
 import { envKey, isStatsCacheEnabled, REPORT_TIMEZONE } from '../config';
 import { dailyReportFileName, dailyReportName } from '../lib/reportNaming';
 import { HMEL_LOGO_DAILY_BASE64 } from './hmelLogo';
@@ -269,6 +271,19 @@ export async function generateDailyReportWorkbooks(
   report(`Loading steam saving for ${devices.length} devices…`);
   const steamSavingByDevID = await getSteamSavingByDevice(devices, startMs, endMs);
 
+  // Status ageing: how long each trap has been in its CURRENT live status, from a single bounded
+  // (AGEING_LOOKBACK_DAYS) raw-S1 sweep. Feeds the Analysis "Status Ageing" column, the Live Status
+  // sheet's two new columns, and the Summary "Leak > 3 / > 7 days" counts. Always "as of now".
+  report(`Computing status ageing (last ${AGEING_LOOKBACK_DAYS}d) for ${devices.length} devices…`);
+  const currentStatusByDevID = new Map(lastDPs.map((dp) => [dp.devID, classifyStatus(dp.value)]));
+  const ageEndMs = generatedAt.getTime();
+  const ageingByDevID = await computeStatusAgeingByDevice(
+    devices,
+    ageEndMs - AGEING_LOOKBACK_DAYS * 24 * 60 * 60 * 1000,
+    ageEndMs,
+    currentStatusByDevID,
+  );
+
   report('Assembling per-unit reports…');
   const allAnalysisRows = buildDailyAnalysisRows(
     devices,
@@ -280,8 +295,9 @@ export async function generateDailyReportWorkbooks(
     steamLossByDevID,
     steamSavingByDevID,
     durationHours,
+    ageingByDevID,
   );
-  const allLiveStatusRows = buildDailyLiveStatusRows(devices, lastDPs, { pt1ByDevID, pt2ByDevID }, propertiesByDevID);
+  const allLiveStatusRows = buildDailyLiveStatusRows(devices, lastDPs, { pt1ByDevID, pt2ByDevID }, propertiesByDevID, ageingByDevID);
 
   const unitNames = [...new Set(allAnalysisRows.map((r) => r.department))].sort((a, b) => a.localeCompare(b));
 
@@ -349,6 +365,18 @@ export async function generateDailyReportWorkbooks(
     workbook.created = generatedAt;
     const logoImageId = workbook.addImage({ base64: HMEL_LOGO_DAILY_BASE64, extension: 'png' });
 
+    // Leak-age breakdown: traps whose current live status is Leak and that have been leaking
+    // longer than 3 / 7 days (the two collapsible Summary rows). The thresholds overlap by design.
+    let leakOver3Days = 0;
+    let leakOver7Days = 0;
+    for (const d of unitDevices) {
+      if (!isLeakStatus(currentStatusByDevID.get(d.devID) ?? classifyStatus(undefined))) continue;
+      const days = ageingDays(ageingByDevID.get(d.devID));
+      if (days === null) continue;
+      if (days > 3) leakOver3Days += 1;
+      if (days > 7) leakOver7Days += 1;
+    }
+
     const summarySheet = workbook.addWorksheet('Summary');
     buildDailySummarySheet(
       summarySheet,
@@ -358,18 +386,17 @@ export async function generateDailyReportWorkbooks(
       lastDPs,
       range,
       generatedAt,
-      analysisRows.reduce((sum, r) => sum + r.correctiveActionCount, 0),
-      countFeedbackInWindow(unitDevices, feedbackDatesByDevID, startMs, endMs),
-      analysisRows.reduce((sum, r) => sum + r.statusChangeCount, 0),
       analysisRows.reduce((sum, r) => sum + r.steamLoss, 0),
       analysisRows.reduce((sum, r) => sum + r.steamSaving, 0),
       periods,
       logoImageId,
+      leakOver3Days,
+      leakOver7Days,
     );
     const analysisSheet = workbook.addWorksheet('Analysis');
     // Per-status "Change in X status" columns now also appear in the scheduled daily report
     // (client request 2026-11-13), matching the on-demand range report.
-    buildDailyAnalysisSheet(analysisSheet, analysisRows, { includePerStatusChanges: true, periodLabel });
+    buildDailyAnalysisSheet(analysisSheet, analysisRows, { includePerStatusChanges: true, periodLabel, sortByStatus: true });
     const liveStatusSheet = workbook.addWorksheet('Live Status');
     buildDailyLiveStatusSheet(liveStatusSheet, liveStatusRows);
 
