@@ -18,13 +18,13 @@ import { ReportLogTable } from './ViewReportsPage';
 const REPORT_TYPES: { value: GenerateReportType; label: string; description: string }[] = [
   {
     value: 'analysis',
-    label: 'Full analysis',
+    label: 'Steam Trap Analysis',
     description:
       'Every trap in the selected sections, with time spent in each status, status changes, corrective actions, feedback and steam loss/savings over the chosen period.',
   },
   {
     value: 'leak-ageing',
-    label: `Leak over ${LEAK_AGEING_THRESHOLD_DAYS} days`,
+    label: 'Traps in Leak',
     description:
       `Only the traps that were in Leak for more than ${LEAK_AGEING_THRESHOLD_DAYS} days within the chosen period — ` +
       'longest leak first, with leak duration, continuity, live status and the steam loss each one cost. ' +
