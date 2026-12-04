@@ -56,10 +56,9 @@ Base path `/api`. Consumed by the admin UI (`frontend/src/services/adminApi.ts`)
   status `generated`. Never emailed.
   - `reportType: "analysis"` (default when omitted) — the full Analysis sheet over the range, every
     trap in the selection (`generateRangeAnalysisReport.ts`).
-  - `reportType: "leak-ageing"` — ONLY the traps that were in Leak for more than
-    `LEAK_AGEING_THRESHOLD_DAYS` (3) days inside the range, worst first
-    (`generateLeakAgeingReport.ts`). A range of 3 days or less is rejected with 400 — such a leak
-    cannot fit in the window.
+  - `reportType: "leak-ageing"` — ONLY the traps that ENTERED Leak more than
+    `LEAK_AGEING_THRESHOLD_COUNT` (3) times inside the range, most leak events first
+    (`generateLeakAgeingReport.ts`). Any range is allowed (only the shared max-range cap applies).
   - Either way, selecting several sections produces ONE merged workbook, not a file per section.
 - **`GET /api/generate/:id`** — poll a generation job: `{ id, status (running|done|failed),
   progressLabel, files[], error? }`. Jobs are in-memory (don't survive a restart).

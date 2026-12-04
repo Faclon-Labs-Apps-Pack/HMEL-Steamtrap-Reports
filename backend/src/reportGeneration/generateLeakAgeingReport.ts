@@ -11,7 +11,7 @@ import { UNASSIGNED } from '../lib/plantCategory';
 import {
   computeLeakWindowMetricsByDevice,
   formatDaysHm,
-  LEAK_AGEING_THRESHOLD_DAYS,
+  LEAK_AGEING_THRESHOLD_COUNT,
   MAX_ATTRIBUTABLE_GAP_MS,
   type LeakWindowMetrics,
 } from '../services/leakAgeing';
@@ -44,10 +44,10 @@ const fmtIST = (d: Date) =>
     .replace(',', '');
 
 /**
- * On-demand "Leak Ageing" report for an ARBITRARY time range — the admin UI's Generate Report tab,
- * report type "Leak > 3 days". It lists ONLY the traps that spent more than
- * {@link LEAK_AGEING_THRESHOLD_DAYS} days in Leak INSIDE the selected period, worst first, with the
- * leak duration, its continuity, the live status, and the steam/cost consequence per trap.
+ * On-demand "Traps in Leak" report for an ARBITRARY time range — the admin UI's Generate Report tab,
+ * report type "Traps in Leak". It lists ONLY the traps that ENTERED Leak more than
+ * {@link LEAK_AGEING_THRESHOLD_COUNT} times INSIDE the selected period, most leak events first, with
+ * the leak count, the leak duration, its continuity, the live status, and the steam/cost per trap.
  *
  * Section selection and the time range work exactly as the Analysis report's: selecting several
  * sections MERGES every department's traps into the one sheet (the Unit column tells them apart)
@@ -66,7 +66,6 @@ export async function generateLeakAgeingWorkbooks(
   const endMs = toEpochMs(range.end);
   const windowMs = endMs - startMs;
   const generatedAt = new Date();
-  const thresholdMs = LEAK_AGEING_THRESHOLD_DAYS * DAY_MS;
 
   report('Loading devices…');
   const allDevices = await findDevicesByType(STEAM_TRAP_DEVICE_TYPE);
@@ -78,12 +77,15 @@ export async function generateLeakAgeingWorkbooks(
   // The whole report is a FILTER, so the expensive per-device calls (metadata, steam loss,
   // feedback, ageing) run only for the traps that actually qualify — the S1 sweep below is the one
   // call that must cover the whole selection.
-  report(`Analyzing S1 leak time over the period for ${devices.length} devices…`);
+  report(`Analyzing S1 leak events over the period for ${devices.length} devices…`);
   const leakByDevID = await computeLeakWindowMetricsByDevice(devices, startMs, endMs);
 
   const qualifying = devices
     .map((d) => ({ device: d, leak: leakByDevID.get(d.devID) }))
-    .filter((e): e is { device: Device; leak: LeakWindowMetrics } => !!e.leak && e.leak.leakMs > thresholdMs);
+    .filter(
+      (e): e is { device: Device; leak: LeakWindowMetrics } =>
+        !!e.leak && e.leak.changesIntoLeak > LEAK_AGEING_THRESHOLD_COUNT,
+    );
   const qualifyingDevices = qualifying.map((e) => e.device);
   const qualifyingDevIDs = qualifyingDevices.map((d) => d.devID);
 
@@ -126,8 +128,13 @@ export async function generateLeakAgeingWorkbooks(
 
     report('Assembling the workbook…');
     rows = qualifying
-      // Worst first: the longest leak is the first thing the reader should act on.
-      .sort((a, b) => b.leak.leakMs - a.leak.leakMs || a.device.devName.localeCompare(b.device.devName))
+      // Worst first: most leak events first (the report's criterion), then the longest total leak.
+      .sort(
+        (a, b) =>
+          b.leak.changesIntoLeak - a.leak.changesIntoLeak ||
+          b.leak.leakMs - a.leak.leakMs ||
+          a.device.devName.localeCompare(b.device.devName),
+      )
       .map(({ device, leak }, i) => {
         const props = propertiesByDevID.get(device.devID);
         const steamLossMT = steamLossByDevID.get(device.devID) ?? 0;
@@ -168,18 +175,19 @@ export async function generateLeakAgeingWorkbooks(
 
   const mergedLabel = unitNames.length <= 3 ? unitNames.map((n) => n.trim()).join(' + ') : `${unitNames.length} Sections`;
   const titleLabel =
-    `Steam Trap Leak Ageing Report — traps in Leak for more than ${LEAK_AGEING_THRESHOLD_DAYS} days` +
+    `Steam Trap Traps-in-Leak Report — traps that entered Leak more than ${LEAK_AGEING_THRESHOLD_COUNT} times` +
     ` · ${mergedLabel}`;
   const periodLabel =
     `Report data period: ${fmtIST(range.start)} to ${fmtIST(range.end)} (IST)` +
     ` · Period length: ${formatDaysHm(windowMs)}`;
   const ruleLabel =
-    `Included: traps whose TOTAL time in Leak inside this period exceeds ${LEAK_AGEING_THRESHOLD_DAYS} days ` +
-    `(${LEAK_AGEING_THRESHOLD_DAYS * 24}:00:00) — the leak need not be continuous; the "Longest Continuous Leak" ` +
-    `column shows how much of it was. Leak time is measured from S1 readings, each crediting the span up to the ` +
-    `next reading, capped at ${MAX_ATTRIBUTABLE_GAP_MS / (60 * 60 * 1000)}h so a telemetry gap cannot be counted ` +
-    `as leak time; "Leak Share" is measured against the time the readings could account for, not the raw period, ` +
-    `so a gap lowers neither. Traps listed: ${rows.length} of ${devices.length} screened` +
+    `Included: traps that ENTERED Leak more than ${LEAK_AGEING_THRESHOLD_COUNT} times inside this period ` +
+    `(the "Times Entered Leak" column) — counted as transitions from a non-leak condition into Leak, so a trap ` +
+    `that simply stayed in Leak the whole period scores 0. The leak duration columns are informative: "Leak Time ` +
+    `in Period" is measured from S1 readings, each crediting the span up to the next reading, capped at ` +
+    `${MAX_ATTRIBUTABLE_GAP_MS / (60 * 60 * 1000)}h so a telemetry gap cannot be counted as leak time, and "Leak ` +
+    `Share" is measured against the time the readings could account for, not the raw period, so a gap lowers ` +
+    `neither. Traps listed: ${rows.length} of ${devices.length} screened` +
     `${unitNames.length > 1 ? ` across ${unitNames.length} sections` : ''}. ` +
     `Status Ageing and Live Status are as of generation time (${fmtIST(generatedAt)} IST).`;
 
@@ -188,7 +196,7 @@ export async function generateLeakAgeingWorkbooks(
   workbook.created = generatedAt;
   const sheet = workbook.addWorksheet('Leak Ageing');
   buildLeakAgeingSheet(sheet, rows, { titleLabel, periodLabel, ruleLabel });
-  const title = `Steam Trap Leak Ageing Report (over ${LEAK_AGEING_THRESHOLD_DAYS} days)–${mergedLabel}`;
+  const title = `Steam Trap Traps-in-Leak Report (over ${LEAK_AGEING_THRESHOLD_COUNT} times)–${mergedLabel}`;
   applyPrintLayout(sheet, { reportDate: formatReportDate(generatedAt), title, repeatHeaderRow: 4 });
 
   const reportName = `${title}-${stamp(range.start)}-to-${stamp(range.end)}`;

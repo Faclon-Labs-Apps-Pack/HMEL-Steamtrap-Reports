@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { leakMetricsFromPoints, MAX_ATTRIBUTABLE_GAP_MS } from '../services/leakAgeing';
 
 /**
- * Leak-window metrics behind the on-demand "Leak over 3 days" report.
+ * Leak-window metrics behind the on-demand "Traps in Leak" report. The report now filters on
+ * `changesIntoLeak` (> 3 entries into Leak); these cases pin that counter and the duration helpers.
  * Run: npx tsx --test src/tests/leakAgeing.test.ts
  */
 

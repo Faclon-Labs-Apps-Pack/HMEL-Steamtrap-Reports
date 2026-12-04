@@ -7,7 +7,7 @@ import {
   fetchSections,
   startGeneration,
   fetchJob,
-  LEAK_AGEING_THRESHOLD_DAYS,
+  LEAK_AGEING_THRESHOLD_COUNT,
   type Section,
   type GenerateJob,
   type GenerateReportType,
@@ -26,13 +26,10 @@ const REPORT_TYPES: { value: GenerateReportType; label: string; description: str
     value: 'leak-ageing',
     label: 'Traps in Leak',
     description:
-      `Only the traps that were in Leak for more than ${LEAK_AGEING_THRESHOLD_DAYS} days within the chosen period — ` +
-      'longest leak first, with leak duration, continuity, live status and the steam loss each one cost. ' +
-      `Needs a period longer than ${LEAK_AGEING_THRESHOLD_DAYS} days.`,
+      `Only the traps that went into Leak more than ${LEAK_AGEING_THRESHOLD_COUNT} times within the chosen period — ` +
+      'most leak events first, with the leak count, duration, continuity, live status and the steam loss each one cost.',
   },
 ];
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Parent-plant order preferred in the picker; anything else follows, alphabetically. */
 function orderedCategories(sections: Section[]): string[] {
@@ -134,13 +131,8 @@ export function GenerateReportPage() {
     if (childKeys.size === 0) return setError('Select at least one unit.');
     if (!range) return setError('Select a time range.');
     if (range.start >= range.end) return setError('Start must be before end.');
-    // A leak longer than the threshold cannot fit inside a shorter window — catch it here so the
-    // user fixes the range instead of waiting for an empty report (the backend rejects it too).
-    if (reportType === 'leak-ageing' && range.end.getTime() - range.start.getTime() <= LEAK_AGEING_THRESHOLD_DAYS * DAY_MS) {
-      return setError(
-        `A leak over ${LEAK_AGEING_THRESHOLD_DAYS} days cannot fit in the selected window — pick a range longer than ${LEAK_AGEING_THRESHOLD_DAYS} days.`,
-      );
-    }
+    // Traps-in-Leak now counts leak ENTRIES, which any window can answer, so there is no
+    // minimum-range rule — the backend only caps the maximum range.
     setJob(null);
     try {
       const { jobId } = await startGeneration([...childKeys], range.start.toISOString(), range.end.toISOString(), reportType);
@@ -177,7 +169,7 @@ export function GenerateReportPage() {
         <h2>Generate Report</h2>
         <p className="desc">
           Build an on-demand steam trap report for a selected plant, section, and time range — the full
-          analysis, or only the traps in Leak for more than {LEAK_AGEING_THRESHOLD_DAYS} days.
+          analysis, or only the traps that went into Leak more than {LEAK_AGEING_THRESHOLD_COUNT} times.
         </p>
         <span className="note">On-demand reports are generated for review. No email is sent.</span>
       </div>
@@ -254,19 +246,6 @@ export function GenerateReportPage() {
                         onChange={() => {
                           setReportType(t.value);
                           setError(null);
-                          // The default range is the last full DAY, which can never hold a
-                          // >3-day leak — widen it to the last 7 days so the form stays valid.
-                          if (t.value === 'leak-ageing') {
-                            setRange((prev) => {
-                              if (prev && prev.end.getTime() - prev.start.getTime() > LEAK_AGEING_THRESHOLD_DAYS * DAY_MS) {
-                                return prev;
-                              }
-                              const end = prev?.end ?? new Date(new Date().setHours(0, 0, 0, 0));
-                              const start = new Date(end);
-                              start.setDate(start.getDate() - 7);
-                              return { start, end };
-                            });
-                          }
                         }}
                       />
                       {t.label}
@@ -284,9 +263,6 @@ export function GenerateReportPage() {
               <div className="ui-step ui-fade-in">
                 <div className="ui-step-label">
                   <StepBadge n={4} /> Select time range
-                  {reportType === 'leak-ageing' && (
-                    <span className="hint">must be longer than {LEAK_AGEING_THRESHOLD_DAYS} days</span>
-                  )}
                 </div>
                 <div ref={pickerWrapRef} style={{ maxWidth: 360 }} className={`ui-picker${pickerClosing ? ' is-closing' : ''}`}>
                   {/* Portaled to <body>: an animated ancestor's transform would otherwise trap

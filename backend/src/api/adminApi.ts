@@ -29,7 +29,6 @@ import {
 import { effectiveDailySendTime, effectiveCycleTime, DEFAULT_CYCLE_TIME } from '../scheduler/effectiveSchedule';
 import { generateRangeAnalysisWorkbooks } from '../reportGeneration/generateRangeAnalysisReport';
 import { generateLeakAgeingWorkbooks } from '../reportGeneration/generateLeakAgeingReport';
-import { LEAK_AGEING_THRESHOLD_DAYS } from '../services/leakAgeing';
 import { saveWorkbook } from '../reportGeneration/saveWorkbook';
 import { derivePlantCategory } from '../lib/plantCategory';
 import { logReport } from '../scheduler/reportLog';
@@ -187,7 +186,7 @@ async function buildSchedules(ov: Overrides): Promise<ScheduleView[]> {
  * Which on-demand report the Generate tab asked for. Both are platform-only: generated into
  * GENERATED_DIR, downloaded from the UI, never emailed and never seen by the scheduler.
  *   - `analysis`    — the full Analysis sheet over the range (every trap in the selection).
- *   - `leak-ageing` — only the traps in Leak for more than LEAK_AGEING_THRESHOLD_DAYS days in range.
+ *   - `leak-ageing` — only the traps that entered Leak more than LEAK_AGEING_THRESHOLD_COUNT times in range.
  */
 export type GenerateReportType = 'analysis' | 'leak-ageing';
 
@@ -503,20 +502,8 @@ export function createAdminApiRouter(): Router {
       res.status(400).json({ error: `Range too large — maximum ${MAX_RANGE_DAYS} days per report.` });
       return;
     }
-    // A leak-ageing report asks "which traps leaked for more than N days inside this window" — a
-    // window no longer than N days can never answer yes, so say that instead of producing an empty
-    // report the user has to work out for themselves.
-    if (
-      reportType === 'leak-ageing' &&
-      endDate.getTime() - startDate.getTime() <= LEAK_AGEING_THRESHOLD_DAYS * 24 * 60 * 60 * 1000
-    ) {
-      res.status(400).json({
-        error:
-          `A leak over ${LEAK_AGEING_THRESHOLD_DAYS} days cannot fit in the selected window — ` +
-          `pick a range longer than ${LEAK_AGEING_THRESHOLD_DAYS} days.`,
-      });
-      return;
-    }
+    // The Traps-in-Leak report now counts how many times a trap ENTERED Leak, which any window can
+    // answer, so there is no minimum-range rule — only the shared MAX_RANGE_DAYS cap above applies.
     if (runningJobId && jobs.get(runningJobId)?.status === 'running') {
       res.status(409).json({ error: 'Another generation is already running — wait for it to finish.', jobId: runningJobId });
       return;
