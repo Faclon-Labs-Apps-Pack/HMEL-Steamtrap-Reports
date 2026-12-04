@@ -29,7 +29,7 @@ There are **two copies** of the app:
 | Route | In plain words | Where you see it |
 |---|---|---|
 | `GET /api/sections` | The **list of plants/units** you can choose from (Refinery units, Petchem units). | The "Plant" and unit checkboxes in the **Generate** popup. |
-| `POST /api/generate` | **"Build me a report"** for the units and date range you picked. | The **Generate** button. |
+| `POST /api/generate` | **"Build me a report"** for the report type, units and date range you picked. Two types: **Full analysis** (every trap) and **Leak over 3 days** (only traps that were in leak for more than 3 days in that period). Neither is emailed — both are download-only. | The **Generate** button. |
 | `GET /api/generate/<id>` | **"How's it going?"** — checks progress of the report being built. | The progress/spinner while a report generates. |
 | `GET /api/generated/<file>` | **Download a report you just generated** on demand. | The download link for an on-demand report. |
 | `GET /api/report-log` | The **full history** of reports — what was generated/sent, to whom, success or failure. | The **"Report Logs"** table. |

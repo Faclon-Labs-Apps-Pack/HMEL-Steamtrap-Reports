@@ -28,6 +28,8 @@ import {
 } from '../scheduler/overrides';
 import { effectiveDailySendTime, effectiveCycleTime, DEFAULT_CYCLE_TIME } from '../scheduler/effectiveSchedule';
 import { generateRangeAnalysisWorkbooks } from '../reportGeneration/generateRangeAnalysisReport';
+import { generateLeakAgeingWorkbooks } from '../reportGeneration/generateLeakAgeingReport';
+import { LEAK_AGEING_THRESHOLD_DAYS } from '../services/leakAgeing';
 import { saveWorkbook } from '../reportGeneration/saveWorkbook';
 import { derivePlantCategory } from '../lib/plantCategory';
 import { logReport } from '../scheduler/reportLog';
@@ -181,11 +183,27 @@ async function buildSchedules(ov: Overrides): Promise<ScheduleView[]> {
 // On-demand generation jobs (custom-range Analysis-only reports)
 // ---------------------------------------------------------------------------
 
+/**
+ * Which on-demand report the Generate tab asked for. Both are platform-only: generated into
+ * GENERATED_DIR, downloaded from the UI, never emailed and never seen by the scheduler.
+ *   - `analysis`    — the full Analysis sheet over the range (every trap in the selection).
+ *   - `leak-ageing` — only the traps in Leak for more than LEAK_AGEING_THRESHOLD_DAYS days in range.
+ */
+export type GenerateReportType = 'analysis' | 'leak-ageing';
+
+const GENERATE_REPORT_TYPES: GenerateReportType[] = ['analysis', 'leak-ageing'];
+
+/** The generator behind each report type (same signature, so the job body stays type-agnostic). */
+const GENERATORS: Record<GenerateReportType, typeof generateRangeAnalysisWorkbooks> = {
+  analysis: generateRangeAnalysisWorkbooks,
+  'leak-ageing': generateLeakAgeingWorkbooks,
+};
+
 interface GenerateJob {
   id: string;
   status: 'running' | 'done' | 'failed';
   progressLabel: string;
-  params: { unitKeys: string[]; start: string; end: string };
+  params: { unitKeys: string[]; start: string; end: string; reportType: GenerateReportType };
   files: { fileName: string; unitName: string }[];
   error?: string;
   createdAt: string;
@@ -197,12 +215,12 @@ let runningJobId: string | null = null;
 
 const MAX_RANGE_DAYS = 31;
 
-function startGenerateJob(unitKeys: string[], start: Date, end: Date): GenerateJob {
+function startGenerateJob(unitKeys: string[], start: Date, end: Date, reportType: GenerateReportType): GenerateJob {
   const job: GenerateJob = {
     id: randomUUID(),
     status: 'running',
     progressLabel: 'Starting…',
-    params: { unitKeys, start: start.toISOString(), end: end.toISOString() },
+    params: { unitKeys, start: start.toISOString(), end: end.toISOString(), reportType },
     files: [],
     createdAt: new Date().toISOString(),
   };
@@ -211,7 +229,7 @@ function startGenerateJob(unitKeys: string[], start: Date, end: Date): GenerateJ
 
   (async () => {
     try {
-      const reports = await generateRangeAnalysisWorkbooks(
+      const reports = await GENERATORS[reportType](
         { start, end },
         unitKeys.length > 0 ? { unitKeys } : undefined,
         (p) => {
@@ -461,8 +479,14 @@ export function createAdminApiRouter(): Router {
 
   router.post('/generate', requireAdmin, (req, res) => {
     const { unitKeys, start, end } = req.body ?? {};
+    // Omitted reportType = the original Analysis report, so older clients keep working unchanged.
+    const reportType: GenerateReportType = req.body?.reportType ?? 'analysis';
     if (!Array.isArray(unitKeys) || unitKeys.some((k) => typeof k !== 'string')) {
       res.status(400).json({ error: 'unitKeys must be an array of section keys (empty = all sections).' });
+      return;
+    }
+    if (!GENERATE_REPORT_TYPES.includes(reportType)) {
+      res.status(400).json({ error: `reportType must be one of: ${GENERATE_REPORT_TYPES.join(', ')}.` });
       return;
     }
     const startDate = new Date(start);
@@ -479,11 +503,25 @@ export function createAdminApiRouter(): Router {
       res.status(400).json({ error: `Range too large — maximum ${MAX_RANGE_DAYS} days per report.` });
       return;
     }
+    // A leak-ageing report asks "which traps leaked for more than N days inside this window" — a
+    // window no longer than N days can never answer yes, so say that instead of producing an empty
+    // report the user has to work out for themselves.
+    if (
+      reportType === 'leak-ageing' &&
+      endDate.getTime() - startDate.getTime() <= LEAK_AGEING_THRESHOLD_DAYS * 24 * 60 * 60 * 1000
+    ) {
+      res.status(400).json({
+        error:
+          `A leak over ${LEAK_AGEING_THRESHOLD_DAYS} days cannot fit in the selected window — ` +
+          `pick a range longer than ${LEAK_AGEING_THRESHOLD_DAYS} days.`,
+      });
+      return;
+    }
     if (runningJobId && jobs.get(runningJobId)?.status === 'running') {
       res.status(409).json({ error: 'Another generation is already running — wait for it to finish.', jobId: runningJobId });
       return;
     }
-    const job = startGenerateJob(unitKeys.map((k: string) => envKey(k)), startDate, endDate);
+    const job = startGenerateJob(unitKeys.map((k: string) => envKey(k)), startDate, endDate, reportType);
     res.status(202).json({ jobId: job.id });
   });
 

@@ -10,6 +10,9 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+# Throwaway build served by a side-by-side test server (vite build --outDir dist-test), so the
+# deployed dist/ is never disturbed while a change is being tried out.
+dist-test
 *.local
 
 # Editor directories and files
