@@ -3,8 +3,36 @@ import { createPortal } from 'react-dom';
 import { Button } from '@faclon-labs/design-sdk/Button';
 import { Spinner } from '@faclon-labs/design-sdk/Spinner';
 import { DatePicker, type DateRange } from '@faclon-labs/design-sdk/DatePicker';
-import { fetchSections, startGeneration, fetchJob, type Section, type GenerateJob } from '../services/adminApi';
+import {
+  fetchSections,
+  startGeneration,
+  fetchJob,
+  LEAK_AGEING_THRESHOLD_DAYS,
+  type Section,
+  type GenerateJob,
+  type GenerateReportType,
+} from '../services/adminApi';
 import { ReportLogTable } from './ViewReportsPage';
+
+/** The on-demand report types offered by the Generate tab (backend: POST /api/generate reportType). */
+const REPORT_TYPES: { value: GenerateReportType; label: string; description: string }[] = [
+  {
+    value: 'analysis',
+    label: 'Full analysis',
+    description:
+      'Every trap in the selected sections, with time spent in each status, status changes, corrective actions, feedback and steam loss/savings over the chosen period.',
+  },
+  {
+    value: 'leak-ageing',
+    label: `Leak over ${LEAK_AGEING_THRESHOLD_DAYS} days`,
+    description:
+      `Only the traps that were in Leak for more than ${LEAK_AGEING_THRESHOLD_DAYS} days within the chosen period — ` +
+      'longest leak first, with leak duration, continuity, live status and the steam loss each one cost. ' +
+      `Needs a period longer than ${LEAK_AGEING_THRESHOLD_DAYS} days.`,
+  },
+];
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Parent-plant order preferred in the picker; anything else follows, alphabetically. */
 function orderedCategories(sections: Section[]): string[] {
@@ -26,6 +54,7 @@ function StepBadge({ n }: { n: number }) {
 export function GenerateReportPage() {
   const [sections, setSections] = useState<Section[]>([]);
   const [sectionsError, setSectionsError] = useState<string | null>(null);
+  const [reportType, setReportType] = useState<GenerateReportType>('analysis');
   const [parent, setParent] = useState('');
   const [childKeys, setChildKeys] = useState<Set<string>>(new Set());
   // Default range: yesterday 00:00 -> today 00:00 (the last full day).
@@ -105,9 +134,16 @@ export function GenerateReportPage() {
     if (childKeys.size === 0) return setError('Select at least one unit.');
     if (!range) return setError('Select a time range.');
     if (range.start >= range.end) return setError('Start must be before end.');
+    // A leak longer than the threshold cannot fit inside a shorter window — catch it here so the
+    // user fixes the range instead of waiting for an empty report (the backend rejects it too).
+    if (reportType === 'leak-ageing' && range.end.getTime() - range.start.getTime() <= LEAK_AGEING_THRESHOLD_DAYS * DAY_MS) {
+      return setError(
+        `A leak over ${LEAK_AGEING_THRESHOLD_DAYS} days cannot fit in the selected window — pick a range longer than ${LEAK_AGEING_THRESHOLD_DAYS} days.`,
+      );
+    }
     setJob(null);
     try {
-      const { jobId } = await startGeneration([...childKeys], range.start.toISOString(), range.end.toISOString());
+      const { jobId } = await startGeneration([...childKeys], range.start.toISOString(), range.end.toISOString(), reportType);
       const poll = async () => {
         try {
           const j = await fetchJob(jobId);
@@ -140,7 +176,8 @@ export function GenerateReportPage() {
       <div className="ui-page-head">
         <h2>Generate Report</h2>
         <p className="desc">
-          Build an on-demand steam trap analysis report for a selected plant, section, and time range.
+          Build an on-demand steam trap report for a selected plant, section, and time range — the full
+          analysis, or only the traps in Leak for more than {LEAK_AGEING_THRESHOLD_DAYS} days.
         </p>
         <span className="note">On-demand reports are generated for review. No email is sent.</span>
       </div>
@@ -154,9 +191,47 @@ export function GenerateReportPage() {
 
         {sections.length > 0 && (
           <>
-            {/* Step 1 — plant (segmented control over radio inputs) */}
+            {/* Step 1 — report type. Both types are download-only; neither is ever emailed. */}
             <div className="ui-step">
-              <div className="ui-step-label"><StepBadge n={1} /> Select plant</div>
+              <div className="ui-step-label"><StepBadge n={1} /> Select report</div>
+              <div className="ui-seg" role="radiogroup" aria-label="Report type">
+                {REPORT_TYPES.map((t) => (
+                  <label key={t.value} className={reportType === t.value ? 'is-selected' : ''}>
+                    <input
+                      type="radio"
+                      name="reportType"
+                      value={t.value}
+                      checked={reportType === t.value}
+                      onChange={() => {
+                        setReportType(t.value);
+                        setError(null);
+                        // The default range is the last full DAY, which can never hold a
+                        // >3-day leak — widen it to the last 7 days so the form starts valid.
+                        if (t.value === 'leak-ageing') {
+                          setRange((prev) => {
+                            if (prev && prev.end.getTime() - prev.start.getTime() > LEAK_AGEING_THRESHOLD_DAYS * DAY_MS) {
+                              return prev;
+                            }
+                            const end = prev?.end ?? new Date(new Date().setHours(0, 0, 0, 0));
+                            const start = new Date(end);
+                            start.setDate(start.getDate() - 7);
+                            return { start, end };
+                          });
+                        }
+                      }}
+                    />
+                    {t.label}
+                  </label>
+                ))}
+              </div>
+              <p className="BodySmallRegular" style={{ margin: '8px 0 0', color: 'var(--ui-text-muted, #666)', maxWidth: 720 }}>
+                {REPORT_TYPES.find((t) => t.value === reportType)?.description}
+              </p>
+            </div>
+
+            {/* Step 2 — plant (segmented control over radio inputs) */}
+            <div className="ui-step">
+              <div className="ui-step-label"><StepBadge n={2} /> Select plant</div>
               <div className="ui-seg" role="radiogroup" aria-label="Plant">
                 {categories.map((c) => (
                   <label key={c} className={parent === c ? 'is-selected' : ''}>
@@ -176,11 +251,11 @@ export function GenerateReportPage() {
               </div>
             </div>
 
-            {/* Step 2 — units of the chosen plant */}
+            {/* Step 3 — units of the chosen plant */}
             {parent && (
               <div className="ui-step ui-fade-in" key={parent}>
                 <div className="ui-step-label">
-                  <StepBadge n={2} /> Select sections in {parent}
+                  <StepBadge n={3} /> Select sections in {parent}
                   <span className="hint">
                     {childKeys.size === 0 ? 'none selected' : `${childKeys.size} selected`}
                   </span>
@@ -200,10 +275,15 @@ export function GenerateReportPage() {
               </div>
             )}
 
-            {/* Step 3 — date & time range (design-sdk range picker with HH:MM time inputs) */}
+            {/* Step 4 — date & time range (design-sdk range picker with HH:MM time inputs) */}
             {parent && (
               <div className="ui-step ui-fade-in">
-                <div className="ui-step-label"><StepBadge n={3} /> Select time range</div>
+                <div className="ui-step-label">
+                  <StepBadge n={4} /> Select time range
+                  {reportType === 'leak-ageing' && (
+                    <span className="hint">must be longer than {LEAK_AGEING_THRESHOLD_DAYS} days</span>
+                  )}
+                </div>
                 <div ref={pickerWrapRef} style={{ maxWidth: 360 }} className={`ui-picker${pickerClosing ? ' is-closing' : ''}`}>
                   {/* Portaled to <body>: an animated ancestor's transform would otherwise trap
                       this fixed-position backdrop inside the step (the SDK portals its popover

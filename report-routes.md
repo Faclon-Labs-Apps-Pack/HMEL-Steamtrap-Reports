@@ -50,9 +50,17 @@ Base path `/api`. Consumed by the admin UI (`frontend/src/services/adminApi.ts`)
 ### On-demand generation (the "Generate" modal)
 - **`GET /api/sections`** — the unit picker. Returns `{ sections: [{ key, name, category }] }` where
   `category` is the parent plant (Refinery / Petchem) that drives the cascading parent→child select.
-- **`POST /api/generate`** — start a custom-range Analysis report. Body `{ unitKeys[], start, end }`
-  (empty `unitKeys` = all; max 31 days). Returns `{ jobId }` (202). Runs async; files land in
-  `GENERATED_DIR` and are logged to the send-log with status `generated`.
+- **`POST /api/generate`** — start a custom-range on-demand report. Body
+  `{ unitKeys[], start, end, reportType? }` (empty `unitKeys` = all; max 31 days). Returns
+  `{ jobId }` (202). Runs async; files land in `GENERATED_DIR` and are logged to the send-log with
+  status `generated`. Never emailed.
+  - `reportType: "analysis"` (default when omitted) — the full Analysis sheet over the range, every
+    trap in the selection (`generateRangeAnalysisReport.ts`).
+  - `reportType: "leak-ageing"` — ONLY the traps that were in Leak for more than
+    `LEAK_AGEING_THRESHOLD_DAYS` (3) days inside the range, worst first
+    (`generateLeakAgeingReport.ts`). A range of 3 days or less is rejected with 400 — such a leak
+    cannot fit in the window.
+  - Either way, selecting several sections produces ONE merged workbook, not a file per section.
 - **`GET /api/generate/:id`** — poll a generation job: `{ id, status (running|done|failed),
   progressLabel, files[], error? }`. Jobs are in-memory (don't survive a restart).
 - **`GET /api/generated/:fileName`** — download an on-demand generated report (does *not* delete).

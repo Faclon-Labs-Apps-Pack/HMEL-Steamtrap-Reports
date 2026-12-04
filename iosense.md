@@ -80,9 +80,11 @@ the report it feeds. All calls are made from the backend (`backend/src/services/
 | Steam Loss / Savings (MT & INR) | 5 Steam Consumption |
 | Corrective Actions | 6 Trap Replacement Filter |
 | Feedbacks | 7 Trap Replacement Filter |
+| **Leak Ageing report** (on-demand "Leak over 3 days") | 3 Auto-DownSampled (leak time per trap over the window — the only call made for the WHOLE selection), then 1/2/4/5/6/7 for the qualifying traps only |
 
 ## Windows (what period each report covers)
 - **Daily** report = the **previous full calendar day** (00:00→23:59:59 IST). Live status/temps are current (generation time).
+- **On-demand** reports (Generate Report tab) = whatever range the user picks, max 31 days; the **Leak over 3 days** report additionally requires a range longer than 3 days. Live status / status ageing are current (generation time). No new IOsense endpoints — it reuses APIs 1–7 above.
 - **Weekly** report = the **last completed week** (Mon→Sun), plus WTD/MTD/YTD columns in Performance Indicators.
 - **WTD** = trailing 7 days · **MTD** = since the 1st of the month · **YTD / Till Date** = cumulative since a **fixed 1-Sep-2026** (`MONITORING_START` in `dateRange.ts`) — data only exists from that date, so this replaced the Apr-Mar financial year.
 - All times render in **IST** (`REPORT_TIMEZONE`, default `Asia/Kolkata`).
@@ -117,3 +119,11 @@ Responses — the endpoint used to return `success: true` unconditionally; since
 | anything else / non-2xx | `unknown` | logged `failed`, admins alerted. |
 
 Classification and retry policy: `backend/src/scheduler/sendFailures.ts` (tests: `src/tests/sendFailures.test.ts`).
+
+## Ad-hoc raw sensor export (added 2026-11-25)
+
+| API | Method | Host | Used by |
+|---|---|---|---|
+| `account/deviceData/getData/{devID}/{sensor}/{sTime}/{eTime}` | GET | connector.iosense.io/api | one-off RSSI export script (not in backend) |
+
+Returns **raw** (not downsampled) points for one device+sensor; `sTime`/`eTime` in epoch **ms**. Response `data` is nested `[[{time, value}, …]]`, newest first, `value` as a string. Used for the `RSSI` (Network Strength) export 21-Nov → 25-Nov-2026: 825 devices at 8 concurrent requests, no rate-limit errors. `STEAM_GLOBAL_AGG_HEML` is a virtual aggregate device (RSSI always `-1`), so it is excluded from device exports.

@@ -117,6 +117,38 @@ temperature (last `PT1`/`PT2`), and the classified live **status**. (Temps forma
 
 ---
 
+## C2. On-demand (UI-only) reports — the Generate Report tab
+Both are built by the platform on request, land in `GENERATED_DIR`, are downloaded from the UI and
+are **never emailed**; the scheduler never touches them. Selecting several sections merges every
+department into **one** workbook (the Unit column tells them apart) rather than a file per section.
+
+### C2a. Full analysis (`generateRangeAnalysisReport.ts`)
+- The Daily report's Analysis sheet windowed to an arbitrary range, with the per-status
+  "Change in &lt;status&gt; status" columns. Every trap in the selection gets a row.
+
+### C2b. Leak over 3 days (`generateLeakAgeingReport.ts`, `services/leakAgeing.ts`)
+- Lists **only** traps whose **total** time in Leak *inside the selected period* exceeds
+  `LEAK_AGEING_THRESHOLD_DAYS` (3) — the same "total leak time in the window" measure the weekly
+  report's "Status Ageing more than 3 days" row uses, not a continuous-run test. The leak need not
+  be continuous; a **Longest Continuous Leak** column shows how much of it was.
+- **Duration** comes from the S1 series: each reading owns the span up to the next reading (the last
+  one up to the window end), capped at `MAX_ATTRIBUTABLE_GAP_MS` (2 h). The cap is what stops a
+  telemetry hole from being credited as days of leak.
+- **Continuity / changes into Leak** are counted over CONDITION readings only (Normal / Leak /
+  Choking / Valve Closed): an Offline / No Status reading neither breaks a leak run nor counts as a
+  status change (same rule as A4's condition-only change counter), and its span is never leak time.
+- **Leak Share** is measured against the time the readings could account for, not the raw period, so
+  a gap does not quietly deflate it.
+- Live Status, Status Ageing and Last Status Change are **as of generation time**, so a reader can
+  tell an ongoing leak from one already dealt with; rows still live in Leak are flagged red.
+- Rows are sorted longest-leak-first and footed with a Total row (leak time, loss MT/INR, corrective
+  actions, feedback). An empty result is written as an explicit "no trap passed the threshold" row.
+- The expensive per-device calls (metadata, steam loss, feedback, status ageing) run **only for the
+  traps that passed the threshold**; the S1 sweep is the one call covering the whole selection.
+- A range of 3 days or less is rejected (400) — such a leak cannot fit inside it.
+
+---
+
 ## D. Units & plant categories (`lib/plantCategory.ts`)
 - A device's **unit** = its `department:<value>` tag. Its **parent category** = `derivePlantCategory`
   (Refinery or Petchem), from a canonical roster + alias normalization (e.g. tag `CDU` → roster
