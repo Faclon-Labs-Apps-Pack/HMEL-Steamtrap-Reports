@@ -191,47 +191,9 @@ export function GenerateReportPage() {
 
         {sections.length > 0 && (
           <>
-            {/* Step 1 — report type. Both types are download-only; neither is ever emailed. */}
+            {/* Step 1 — plant (segmented control over radio inputs) */}
             <div className="ui-step">
-              <div className="ui-step-label"><StepBadge n={1} /> Select report</div>
-              <div className="ui-seg" role="radiogroup" aria-label="Report type">
-                {REPORT_TYPES.map((t) => (
-                  <label key={t.value} className={reportType === t.value ? 'is-selected' : ''}>
-                    <input
-                      type="radio"
-                      name="reportType"
-                      value={t.value}
-                      checked={reportType === t.value}
-                      onChange={() => {
-                        setReportType(t.value);
-                        setError(null);
-                        // The default range is the last full DAY, which can never hold a
-                        // >3-day leak — widen it to the last 7 days so the form starts valid.
-                        if (t.value === 'leak-ageing') {
-                          setRange((prev) => {
-                            if (prev && prev.end.getTime() - prev.start.getTime() > LEAK_AGEING_THRESHOLD_DAYS * DAY_MS) {
-                              return prev;
-                            }
-                            const end = prev?.end ?? new Date(new Date().setHours(0, 0, 0, 0));
-                            const start = new Date(end);
-                            start.setDate(start.getDate() - 7);
-                            return { start, end };
-                          });
-                        }
-                      }}
-                    />
-                    {t.label}
-                  </label>
-                ))}
-              </div>
-              <p className="BodySmallRegular" style={{ margin: '8px 0 0', color: 'var(--ui-text-muted, #666)', maxWidth: 720 }}>
-                {REPORT_TYPES.find((t) => t.value === reportType)?.description}
-              </p>
-            </div>
-
-            {/* Step 2 — plant (segmented control over radio inputs) */}
-            <div className="ui-step">
-              <div className="ui-step-label"><StepBadge n={2} /> Select plant</div>
+              <div className="ui-step-label"><StepBadge n={1} /> Select plant</div>
               <div className="ui-seg" role="radiogroup" aria-label="Plant">
                 {categories.map((c) => (
                   <label key={c} className={parent === c ? 'is-selected' : ''}>
@@ -255,7 +217,7 @@ export function GenerateReportPage() {
             {parent && (
               <div className="ui-step ui-fade-in" key={parent}>
                 <div className="ui-step-label">
-                  <StepBadge n={3} /> Select sections in {parent}
+                  <StepBadge n={2} /> Select sections in {parent}
                   <span className="hint">
                     {childKeys.size === 0 ? 'none selected' : `${childKeys.size} selected`}
                   </span>
@@ -272,6 +234,48 @@ export function GenerateReportPage() {
                     </label>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {/* Step 3 — report type. Shown once a plant AND at least one unit are chosen (per
+                client flow). Single-select segmented control; drives which report the Generate
+                button produces. Both types are download-only; neither is ever emailed. */}
+            {parent && childKeys.size > 0 && (
+              <div className="ui-step ui-fade-in">
+                <div className="ui-step-label"><StepBadge n={3} /> Select report</div>
+                <div className="ui-seg" role="radiogroup" aria-label="Report type">
+                  {REPORT_TYPES.map((t) => (
+                    <label key={t.value} className={reportType === t.value ? 'is-selected' : ''}>
+                      <input
+                        type="radio"
+                        name="reportType"
+                        value={t.value}
+                        checked={reportType === t.value}
+                        onChange={() => {
+                          setReportType(t.value);
+                          setError(null);
+                          // The default range is the last full DAY, which can never hold a
+                          // >3-day leak — widen it to the last 7 days so the form stays valid.
+                          if (t.value === 'leak-ageing') {
+                            setRange((prev) => {
+                              if (prev && prev.end.getTime() - prev.start.getTime() > LEAK_AGEING_THRESHOLD_DAYS * DAY_MS) {
+                                return prev;
+                              }
+                              const end = prev?.end ?? new Date(new Date().setHours(0, 0, 0, 0));
+                              const start = new Date(end);
+                              start.setDate(start.getDate() - 7);
+                              return { start, end };
+                            });
+                          }
+                        }}
+                      />
+                      {t.label}
+                    </label>
+                  ))}
+                </div>
+                <p className="BodySmallRegular" style={{ margin: '8px 0 0', color: 'var(--ui-text-muted, #666)', maxWidth: 720 }}>
+                  {REPORT_TYPES.find((t) => t.value === reportType)?.description}
+                </p>
               </div>
             )}
 
