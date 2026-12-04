@@ -126,26 +126,27 @@ department into **one** workbook (the Unit column tells them apart) rather than 
 - The Daily report's Analysis sheet windowed to an arbitrary range, with the per-status
   "Change in &lt;status&gt; status" columns. Every trap in the selection gets a row.
 
-### C2b. Leak over 3 days (`generateLeakAgeingReport.ts`, `services/leakAgeing.ts`)
-- Lists **only** traps whose **total** time in Leak *inside the selected period* exceeds
-  `LEAK_AGEING_THRESHOLD_DAYS` (3) — the same "total leak time in the window" measure the weekly
-  report's "Status Ageing more than 3 days" row uses, not a continuous-run test. The leak need not
-  be continuous; a **Longest Continuous Leak** column shows how much of it was.
-- **Duration** comes from the S1 series: each reading owns the span up to the next reading (the last
-  one up to the window end), capped at `MAX_ATTRIBUTABLE_GAP_MS` (2 h). The cap is what stops a
-  telemetry hole from being credited as days of leak.
-- **Continuity / changes into Leak** are counted over CONDITION readings only (Normal / Leak /
-  Choking / Valve Closed): an Offline / No Status reading neither breaks a leak run nor counts as a
-  status change (same rule as A4's condition-only change counter), and its span is never leak time.
-- **Leak Share** is measured against the time the readings could account for, not the raw period, so
-  a gap does not quietly deflate it.
+### C2b. Traps in Leak (`generateLeakAgeingReport.ts`, `services/leakAgeing.ts`)
+- Lists **only** traps that **entered Leak** more than `LEAK_AGEING_THRESHOLD_COUNT` (3) times
+  *inside the selected period* — the **Times Entered Leak** column (`changesIntoLeak`). Counted as
+  transitions from a non-leak condition INTO Leak, so a trap that simply stayed in Leak the whole
+  window scores 0. Not a duration test.
+- **Changes into Leak** are counted over CONDITION readings only (Normal / Leak / Choking / Valve
+  Closed): an Offline / No Status reading neither breaks a leak run nor counts as a transition (same
+  rule as A4's condition-only change counter), and its span is never leak time.
+- The **duration columns are informative** (not the filter): each S1 reading owns the span up to the
+  next reading (the last one up to the window end), capped at `MAX_ATTRIBUTABLE_GAP_MS` (2 h), which
+  stops a telemetry hole from being credited as leak time. **Leak Share** is measured against the
+  time the readings could account for, not the raw period, so a gap does not quietly deflate it. A
+  **Longest Continuous Leak** column shows how much of the leak was one unbroken run.
 - Live Status, Status Ageing and Last Status Change are **as of generation time**, so a reader can
   tell an ongoing leak from one already dealt with; rows still live in Leak are flagged red.
-- Rows are sorted longest-leak-first and footed with a Total row (leak time, loss MT/INR, corrective
-  actions, feedback). An empty result is written as an explicit "no trap passed the threshold" row.
+- Rows are sorted most-leak-events-first and footed with a Total row (times entered Leak, leak time,
+  loss MT/INR, corrective actions, feedback). An empty result is written as an explicit
+  "no trap entered Leak more than the required number of times" row.
 - The expensive per-device calls (metadata, steam loss, feedback, status ageing) run **only for the
   traps that passed the threshold**; the S1 sweep is the one call covering the whole selection.
-- A range of 3 days or less is rejected (400) — such a leak cannot fit inside it.
+- Any range is allowed (only the shared max-range cap applies) — a leak-entry count fits any window.
 
 ---
 

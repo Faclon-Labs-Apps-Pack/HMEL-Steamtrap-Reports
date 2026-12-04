@@ -2,7 +2,7 @@ import type { Worksheet } from 'exceljs';
 import { ALL_BORDERS, BLUE_HEADER_FILL, BOLD_FONT, HEADER_FONT, RED_FONT, fitColumnWidths, estimateHeaderHeight } from './xlsxStyles';
 import { formatDaysHm, formatHms } from '../services/leakAgeing';
 
-/** One listed trap — a trap whose time in Leak inside the selected period passed the threshold. */
+/** One listed trap — a trap that entered Leak more than the threshold number of times in the period. */
 export interface LeakAgeingRow {
   srNo: number;
   unitName: string;
@@ -47,7 +47,7 @@ const HEADERS = [
   'Longest Continuous Leak (hh:mm:ss)',
   'First Leak in Period',
   'Last Leak in Period',
-  'Changes into Leak',
+  'Times Entered Leak',
   'Status Ageing (live)',
   'Last Status Change',
   'Leak Rate (Kg/hr)',
@@ -171,7 +171,7 @@ export function buildLeakAgeingSheet(sheet: Worksheet, rows: LeakAgeingRow[], me
     // An empty result is a real, useful answer ("nothing leaked that long") — say so in the sheet
     // instead of shipping a bare header the reader has to interpret.
     const row = sheet.getRow(HEADER_ROW + 1);
-    row.getCell(1).value = 'No trap was in Leak for longer than the threshold during the selected period.';
+    row.getCell(1).value = 'No trap entered Leak more than the required number of times during the selected period.';
     sheet.mergeCells(HEADER_ROW + 1, 1, HEADER_ROW + 1, HEADERS.length);
     const cell = row.getCell(1);
     cell.font = BOLD_FONT;
@@ -206,7 +206,7 @@ export function buildLeakAgeingSheet(sheet: Worksheet, rows: LeakAgeingRow[], me
   totals[HEADERS.indexOf('Leak Time in Period (hh:mm:ss)')] = formatHms(sum((r) => r.leakMs));
   totals[HEADERS.indexOf('Leak Time in Period')] = formatDaysHm(sum((r) => r.leakMs));
   totals[HEADERS.indexOf('Leak Days in Period')] = Number(sum((r) => r.leakDays).toFixed(2));
-  totals[HEADERS.indexOf('Changes into Leak')] = sum((r) => r.changesIntoLeak);
+  totals[HEADERS.indexOf('Times Entered Leak')] = sum((r) => r.changesIntoLeak);
   totals[HEADERS.indexOf('Steam Loss (MT)')] = Number(sum((r) => r.steamLossMT).toFixed(2));
   const inrRows = rows.filter((r) => r.steamLossINR !== undefined);
   totals[HEADERS.indexOf('Steam Loss (INR)')] =

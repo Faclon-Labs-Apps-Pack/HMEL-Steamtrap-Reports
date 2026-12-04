@@ -13,9 +13,11 @@ const STATUS_SENSOR = 'S1';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** How long a trap must have been in Leak, inside the selected period, to appear in the Leak
- *  Ageing report. Client spec: "traps in leak for more than 3 days". */
-export const LEAK_AGEING_THRESHOLD_DAYS = 3;
+/** How many times a trap must have ENTERED Leak, inside the selected period, to appear in the
+ *  Traps-in-Leak report. Client spec: "trap goes into leak more than 3 times in the period".
+ *  Counted as `changesIntoLeak` (transitions from a non-leak condition INTO Leak), so a trap that
+ *  simply stays in Leak the whole window scores 0 — it never "went into" leak during the period. */
+export const LEAK_AGEING_THRESHOLD_COUNT = 3;
 
 /**
  * Longest span between two consecutive S1 readings that may be credited to the earlier reading's
@@ -33,7 +35,7 @@ const CONDITION_LABELS = new Set(['Normal', 'Leak', 'Choking', 'Valve Closed']);
 export interface LeakWindowMetrics {
   /** Time the trap spent in Leak INSIDE the selected period (capped-gap attribution, ms). */
   leakMs: number;
-  /** `leakMs` in days — this is what the > 3 days filter tests. */
+  /** `leakMs` in days — informative only now; the filter tests `changesIntoLeak`, not duration. */
   leakDays: number;
   /** Longest single uninterrupted Leak stretch inside the period (ms). */
   longestLeakRunMs: number;
