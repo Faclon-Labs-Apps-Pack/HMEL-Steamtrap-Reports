@@ -31,6 +31,13 @@ const REPORT_TYPES: { value: GenerateReportType; label: string; description: str
   },
 ];
 
+// Traps-in-Leak is hidden in the UI for now (client parked it 2026-12-04, resuming Mon 2026-12-07).
+// The backend report, API, generator and tests all stay in place — flip this to true to bring the
+// toggle back (no other change needed).
+const LEAK_AGEING_UI_ENABLED = false;
+/** The report types actually offered in the picker. */
+const VISIBLE_REPORT_TYPES = REPORT_TYPES.filter((t) => t.value !== 'leak-ageing' || LEAK_AGEING_UI_ENABLED);
+
 /** Parent-plant order preferred in the picker; anything else follows, alphabetically. */
 function orderedCategories(sections: Section[]): string[] {
   const present = [...new Set(sections.map((s) => s.category).filter(Boolean))];
@@ -168,8 +175,7 @@ export function GenerateReportPage() {
       <div className="ui-page-head">
         <h2>Generate Report</h2>
         <p className="desc">
-          Build an on-demand steam trap report for a selected plant, section, and time range — the full
-          analysis, or only the traps that went into Leak more than {LEAK_AGEING_THRESHOLD_COUNT} times.
+          Build an on-demand steam trap analysis report for a selected plant, section, and time range.
         </p>
         <span className="note">On-demand reports are generated for review. No email is sent.</span>
       </div>
@@ -232,11 +238,11 @@ export function GenerateReportPage() {
             {/* Step 3 — report type. Shown once a plant AND at least one unit are chosen (per
                 client flow). Single-select segmented control; drives which report the Generate
                 button produces. Both types are download-only; neither is ever emailed. */}
-            {parent && childKeys.size > 0 && (
+            {parent && childKeys.size > 0 && VISIBLE_REPORT_TYPES.length > 1 && (
               <div className="ui-step ui-fade-in">
                 <div className="ui-step-label"><StepBadge n={3} /> Select report</div>
                 <div className="ui-seg" role="radiogroup" aria-label="Report type">
-                  {REPORT_TYPES.map((t) => (
+                  {VISIBLE_REPORT_TYPES.map((t) => (
                     <label key={t.value} className={reportType === t.value ? 'is-selected' : ''}>
                       <input
                         type="radio"
@@ -262,7 +268,7 @@ export function GenerateReportPage() {
             {parent && (
               <div className="ui-step ui-fade-in">
                 <div className="ui-step-label">
-                  <StepBadge n={4} /> Select time range
+                  <StepBadge n={VISIBLE_REPORT_TYPES.length > 1 ? 4 : 3} /> Select time range
                 </div>
                 <div ref={pickerWrapRef} style={{ maxWidth: 360 }} className={`ui-picker${pickerClosing ? ' is-closing' : ''}`}>
                   {/* Portaled to <body>: an animated ancestor's transform would otherwise trap
